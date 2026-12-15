@@ -13,6 +13,7 @@ import (
 	"github.com/mohyusfi/Panenin/internal/database"
 	"github.com/mohyusfi/Panenin/internal/handler"
 	"github.com/mohyusfi/Panenin/internal/pkg/jwt"
+	"github.com/mohyusfi/Panenin/internal/pkg/storage"
 	"github.com/mohyusfi/Panenin/internal/pkg/validator"
 	"github.com/mohyusfi/Panenin/internal/repository"
 	"github.com/mohyusfi/Panenin/internal/router"
@@ -44,19 +45,31 @@ func main() {
 	)
 	val := validator.New()
 
+	localStorage, err := storage.NewLocalStorage(cfg.Upload.Dir, cfg.Upload.MaxSize)
+	if err != nil {
+		log.Fatalf("gagal menyiapkan direktori upload: %v", err)
+	}
+
 	userRepo := repository.NewUserRepository(db)
 	refreshTokenRepo := repository.NewRefreshTokenRepository(db)
+	productRepo := repository.NewProductRepository(db)
+
 	authService := service.NewAuthService(userRepo, refreshTokenRepo, jwtManager)
+	productService := service.NewProductService(productRepo, localStorage)
 
 	healthHandler := handler.NewHealthHandler(func(ctx context.Context) error {
 		return database.Ping(ctx, db)
 	})
 	authHandler := handler.NewAuthHandler(authService, val)
+	productHandler := handler.NewProductHandler(productService, val, cfg.Upload.MaxSize)
+	mediaHandler := handler.NewMediaHandler(localStorage)
 
 	appRouter := router.New(router.Dependencies{
-		JWTManager:    jwtManager,
-		HealthHandler: healthHandler,
-		AuthHandler:   authHandler,
+		JWTManager:     jwtManager,
+		HealthHandler:  healthHandler,
+		AuthHandler:    authHandler,
+		ProductHandler: productHandler,
+		MediaHandler:   mediaHandler,
 	})
 
 	srv := &http.Server{
