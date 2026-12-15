@@ -55,11 +55,13 @@ func main() {
 	productRepo := repository.NewProductRepository(db)
 	cartRepo := repository.NewCartRepository(db)
 	checkoutStore := repository.NewCheckoutStore(db)
+	orderRepo := repository.NewOrderRepository(db)
 
 	authService := service.NewAuthService(userRepo, refreshTokenRepo, jwtManager)
 	productService := service.NewProductService(productRepo, localStorage)
 	cartService := service.NewCartService(cartRepo)
 	checkoutService := service.NewCheckoutService(checkoutStore)
+	orderService := service.NewOrderService(orderRepo)
 
 	healthHandler := handler.NewHealthHandler(func(ctx context.Context) error {
 		return database.Ping(ctx, db)
@@ -69,6 +71,7 @@ func main() {
 	mediaHandler := handler.NewMediaHandler(localStorage)
 	cartHandler := handler.NewCartHandler(cartService, val)
 	checkoutHandler := handler.NewCheckoutHandler(checkoutService, val)
+	orderHandler := handler.NewOrderHandler(orderService)
 
 	appRouter := router.New(router.Dependencies{
 		JWTManager:      jwtManager,
@@ -78,6 +81,7 @@ func main() {
 		MediaHandler:    mediaHandler,
 		CartHandler:     cartHandler,
 		CheckoutHandler: checkoutHandler,
+		OrderHandler:    orderHandler,
 	})
 
 	srv := &http.Server{
