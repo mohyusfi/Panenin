@@ -1,0 +1,17 @@
+meta {
+  name: Get Uploaded Image
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/uploads/{{uploadedFilename}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 200 OK", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+}

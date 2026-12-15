@@ -1,0 +1,23 @@
+meta {
+  name: Delete Product (Soft Delete)
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/products/{{productId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+tests {
+  test("produk berhasil di-soft-delete", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+  });
+}

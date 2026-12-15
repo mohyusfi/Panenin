@@ -1,0 +1,36 @@
+meta {
+  name: Add Cart Item
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/cart/items
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{buyerAccessToken}}
+}
+
+body:json {
+  {
+    "product_id": {{productId}},
+    "quantity": 5
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 && res.getBody()?.data?.id) {
+    bru.setEnvVar("cartItemId", String(res.getBody().data.id));
+  }
+}
+
+tests {
+  test("item berhasil ditambahkan ke keranjang", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(201);
+    expect(body.success).to.equal(true);
+  });
+}

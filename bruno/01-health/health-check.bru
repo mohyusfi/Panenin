@@ -1,0 +1,24 @@
+meta {
+  name: Health Check
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/health
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 200 OK", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("server dan database sehat", function() {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.status).to.equal("ok");
+    expect(body.data.database).to.equal("connected");
+  });
+}

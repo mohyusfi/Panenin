@@ -1,0 +1,43 @@
+meta {
+  name: Checkout Cart
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/checkout
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{buyerAccessToken}}
+}
+
+body:json {
+  {
+    "shipping_address": "Jl. Dago Atas No. 88, Kota Bandung, Jawa Barat",
+    "notes": "Tolong dikemas rapi dengan karung dobel."
+  }
+}
+
+script:post-response {
+  const orders = res.getBody()?.data;
+  if (res.getStatus() === 201 && Array.isArray(orders) && orders.length > 0 && orders[0].id) {
+    bru.setEnvVar("orderId", String(orders[0].id));
+  }
+}
+
+tests {
+  test("checkout berhasil membuat order pending", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(201);
+    expect(body.success).to.equal(true);
+    expect(body.data).to.be.an("array");
+    expect(body.data[0].status).to.equal("pending");
+  });
+}
+
+docs {
+  Untuk checkout sebagian item keranjang, tambahkan field opsional `"cart_item_ids": [1, 2]` pada body JSON.
+}

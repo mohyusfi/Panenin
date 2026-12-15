@@ -1,0 +1,24 @@
+meta {
+  name: Get Buyer Order Detail
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/orders/{{orderId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{buyerAccessToken}}
+}
+
+tests {
+  test("detail pesanan buyer berhasil diambil", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data.items).to.be.an("array");
+  });
+}

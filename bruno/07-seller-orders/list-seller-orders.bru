@@ -1,0 +1,30 @@
+meta {
+  name: List Seller Orders
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/seller/orders?page=1&limit=10
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 1
+  limit: 10
+  ~status: pending
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+tests {
+  test("daftar pesanan masuk seller berhasil diambil", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data).to.be.an("array");
+  });
+}

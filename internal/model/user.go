@@ -11,6 +11,15 @@ const (
 	RoleAdmin  UserRole = "admin"
 )
 
+func (r UserRole) IsValid() bool {
+	switch r {
+	case RoleBuyer, RoleSeller, RoleAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // User represents a registered buyer, seller, or seeded admin account.
 type User struct {
 	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
