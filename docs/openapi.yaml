@@ -1,0 +1,1854 @@
+openapi: 3.0.3
+info:
+  title: Panenin API
+  version: 1.0.0
+  description: |
+    Dokumentasi OpenAPI untuk **Panenin API** (berdasarkan PRD v1.0) — layanan backend REST API marketplace hasil pertanian berbasis Go.
+
+    ### Ringkasan Hak Akses (RBAC)
+    - **Public**: Health check, register (`buyer`/`seller`), login, refresh token, katalog produk `active`, dan akses file gambar.
+    - **Buyer**: Kelola keranjang belanja, checkout (auto-split per seller), lihat pesanan sendiri, batalkan pesanan (`pending` → `cancelled`), dan selesaikan pesanan (`confirmed` → `completed`).
+    - **Seller**: CRUD & soft-delete produk sendiri, upload gambar produk, ubah status produk sendiri (`active` ↔ `inactive`, terkunci jika `suspended`), serta lihat dan proses pesanan masuk (`confirm` / `reject`).
+    - **Admin**: Read-only seluruh produk, user, dan order, serta moderasi status produk (`active` ↔ `suspended`). Akun `admin` tidak dapat dibuat lewat endpoint register.
+
+    ### Standar Response Envelope
+    Seluruh endpoint JSON mengembalikan struktur envelope konsisten dengan field `success`, `message`, dan `data` (opsional `meta` untuk pagination) atau `errors` pada respons error.
+
+servers:
+  - url: http://localhost:8080
+    description: Local Development Server
+
+tags:
+  - name: Health
+    description: Pemeriksaan status server dan koneksi database
+  - name: Auth
+    description: Registrasi, login, rotasi refresh token, dan logout berbasis JWT
+  - name: Catalog
+    description: Katalog publik produk hasil panen aktif
+  - name: Media
+    description: Penyajian file gambar produk dari penyimpanan lokal
+  - name: Seller Products
+    description: Manajemen katalog produk, status, dan gambar oleh Seller
+  - name: Buyer Cart
+    description: Manajemen keranjang belanja oleh Buyer
+  - name: Buyer Orders
+    description: Checkout (auto-split per seller) dan manajemen pesanan oleh Buyer
+  - name: Seller Orders
+    description: Pengelolaan pesanan masuk oleh Seller
+  - name: Admin
+    description: Monitoring (read-only) dan moderasi produk oleh Admin
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Cek status server dan database
+      operationId: healthCheck
+      security: []
+      responses:
+        '200':
+          description: Server dan koneksi database sehat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/HealthStatus'
+              example:
+                success: true
+                message: Server berjalan normal
+                data:
+                  status: ok
+                  database: connected
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Daftar akun baru (buyer atau seller)
+      description: |
+        Mendaftarkan akun baru dengan role `buyer` atau `seller`.
+        Role `admin` tidak diizinkan melalui endpoint ini dan akan ditolak dengan `422 Unprocessable Entity`.
+      operationId: registerUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Akun berhasil dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login dan dapatkan pasangan Access + Refresh Token
+      description: |
+        Mengembalikan Access Token (berlaku 15 menit, membawa `user_id`, `role`, `exp`) dan Refresh Token (berlaku 7 hari, disimpan sebagai hash SHA-256 di database).
+      operationId: loginUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthTokenData'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotasi Refresh Token untuk pasangan token baru
+      description: |
+        Memvalidasi refresh token terhadap record database (`revoked_at IS NULL` dan `expires_at > NOW()`).
+        Menerapkan **token rotation**: token lama dicabut (`revoked_at = NOW()`) dan diterbitkan pasangan Access + Refresh Token baru.
+      operationId: refreshToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Token berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthTokenData'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout dan cabut Refresh Token aktif
+      description: Mencabut refresh token terkait di database (`revoked_at = NOW()`). Membutuhkan user yang sudah login.
+      operationId: logoutUser
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Logout berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageOnlyResponse'
+              example:
+                success: true
+                message: Logout berhasil
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/products:
+    get:
+      tags: [Catalog]
+      summary: List katalog produk aktif
+      description: Menampilkan daftar produk publik dengan `status = 'active'` dan `deleted_at IS NULL`.
+      operationId: listPublicProducts
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/CategoryQuery'
+        - name: location
+          in: query
+          description: Filter berdasarkan lokasi petani
+          schema:
+            type: string
+            example: Bandung
+        - name: sort
+          in: query
+          description: Urutan hasil katalog
+          schema:
+            type: string
+            enum: [newest, price_asc, price_desc]
+            default: newest
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Daftar produk aktif berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Seller Products]
+      summary: Tambah produk baru (Seller)
+      description: Membuat produk hasil panen baru milik Seller yang sedang login. Default status produk adalah `active`.
+      operationId: createProduct
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+      responses:
+        '201':
+          description: Produk berhasil dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/products/{id}:
+    get:
+      tags: [Catalog]
+      summary: Detail produk aktif
+      description: Menampilkan detail produk publik dengan `status = 'active'` dan `deleted_at IS NULL`.
+      operationId: getPublicProductById
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      responses:
+        '200':
+          description: Detail produk berhasil diambil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Seller Products]
+      summary: Update detail produk milik sendiri (Seller)
+      description: Hanya pemilik produk (`seller_id == current_user.id`) yang dapat mengubah detail produk.
+      operationId: updateProduct
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductRequest'
+      responses:
+        '200':
+          description: Produk berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Seller Products]
+      summary: Soft-delete produk milik sendiri (Seller)
+      description: Melakukan soft delete (`deleted_at`) pada produk milik Seller agar riwayat `order_items` tetap utuh.
+      operationId: deleteProduct
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      responses:
+        '200':
+          description: Produk berhasil dihapus (soft-delete)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageOnlyResponse'
+              example:
+                success: true
+                message: Produk berhasil dihapus
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/products/{id}/status:
+    patch:
+      tags: [Seller Products]
+      summary: Ubah status produk sendiri antara active dan inactive (Seller)
+      description: |
+        Seller hanya boleh mengubah status produk miliknya antara `active` ↔ `inactive`.
+        Jika status produk saat ini adalah `suspended` (dinonaktifkan oleh Admin), permintaan akan ditolak dengan `403 Forbidden`.
+      operationId: updateSellerProductStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SellerUpdateProductStatusRequest'
+      responses:
+        '200':
+          description: Status produk berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/products/{id}/image:
+    post:
+      tags: [Seller Products]
+      summary: Upload atau ganti gambar utama produk (Seller)
+      description: |
+        Menerima `multipart/form-data` dengan field `image`.
+        - Ukuran maksimal: **2 MB**.
+        - Tipe file terverifikasi via MIME sniffing: `image/jpeg`, `image/png`, `image/webp`.
+        - Nama file di-generate ulang menggunakan UUID dan disimpan di direktori lokal `uploads/`.
+        - Jika produk sudah memiliki gambar sebelumnya, file lama dihapus setelah update DB berhasil.
+      operationId: uploadProductImage
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: File gambar produk (JPEG, PNG, atau WebP; maks. 2 MB)
+      responses:
+        '200':
+          description: Gambar produk berhasil diunggah
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /uploads/{filename}:
+    get:
+      tags: [Media]
+      summary: Akses file gambar produk lokal
+      description: Menyajikan file gambar produk yang disimpan di direktori lokal `uploads/`.
+      operationId: getUploadedImage
+      security: []
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          description: Nama file gambar hasil generate UUID + ekstensi aman
+          schema:
+            type: string
+            example: 550e8400-e29b-41d4-a716-446655440000.jpg
+      responses:
+        '200':
+          description: File gambar berhasil ditemukan
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/seller/products:
+    get:
+      tags: [Seller Products]
+      summary: List semua produk milik Seller sendiri
+      description: Menampilkan seluruh produk milik Seller yang sedang login, termasuk yang berstatus `inactive` dan `suspended`.
+      operationId: listSellerProducts
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductStatusQuery'
+        - $ref: '#/components/parameters/CategoryQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Daftar produk seller berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cart:
+    get:
+      tags: [Buyer Cart]
+      summary: Lihat isi keranjang belanja (Buyer)
+      description: Menampilkan daftar item keranjang milik Buyer yang sedang login, dikelompokkan per petani (`seller`) beserta subtotal dan total keseluruhan.
+      operationId: getCart
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Isi keranjang berhasil diambil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cart/items:
+    post:
+      tags: [Buyer Cart]
+      summary: Tambah produk ke keranjang (Buyer)
+      description: |
+        Menambahkan produk aktif ke keranjang Buyer.
+        - Menolak produk yang statusnya bukan `active`, sudah di-soft-delete, atau stok tidak mencukupi.
+        - Jika produk yang sama sudah ada di keranjang, `quantity` akan dijumlahkan (tetap divalidasi tidak melebihi stok tersedia).
+      operationId: addCartItem
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCartItemRequest'
+      responses:
+        '201':
+          description: Item berhasil ditambahkan ke keranjang
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CartItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cart/items/{id}:
+    patch:
+      tags: [Buyer Cart]
+      summary: Ubah quantity item di keranjang (Buyer)
+      operationId: updateCartItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CartItemIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCartItemRequest'
+      responses:
+        '200':
+          description: Quantity item keranjang berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CartItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Buyer Cart]
+      summary: Hapus item dari keranjang (Buyer)
+      operationId: deleteCartItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CartItemIdPath'
+      responses:
+        '200':
+          description: Item berhasil dihapus dari keranjang
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageOnlyResponse'
+              example:
+                success: true
+                message: Item keranjang berhasil dihapus
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/checkout:
+    post:
+      tags: [Buyer Orders]
+      summary: Checkout keranjang dengan auto-split per Seller (Buyer)
+      description: |
+        Memproses seluruh item di keranjang Buyer (atau subset `cart_item_ids` jika dikirim) dalam **1 transaksi database**:
+        1. Mengunci baris produk terurut (`ORDER BY id ASC`) menggunakan `SELECT ... FOR UPDATE` untuk mencegah *overselling* dan *deadlock*.
+        2. Memvalidasi ulang `deleted_at IS NULL`, `status == 'active'`, dan `stock >= quantity`; jika gagal, seluruh transaksi di-rollback.
+        3. Memotong stok produk secara atomik.
+        4. **Auto-Split**: mengelompokkan item berdasarkan `seller_id` sehingga menghasilkan 1 order per petani (status awal `pending`, `order_code` format `PN-YYYYMMDD-XXXXXX`) beserta snapshot `order_items`.
+        5. Menghapus item yang sudah di-checkout dari `cart_items`.
+      operationId: checkoutCart
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: Checkout berhasil dan pesanan (per seller) terbentuk
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/orders:
+    get:
+      tags: [Buyer Orders]
+      summary: List pesanan milik Buyer
+      operationId: listBuyerOrders
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderStatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Daftar pesanan buyer berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/orders/{id}:
+    get:
+      tags: [Buyer Orders]
+      summary: Detail pesanan milik Buyer
+      operationId: getBuyerOrderById
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Detail pesanan buyer berhasil diambil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/orders/{id}/cancel:
+    patch:
+      tags: [Buyer Orders]
+      summary: Batalkan pesanan oleh Buyer (pending → cancelled)
+      description: |
+        Hanya diperbolehkan saat status pesanan masih `pending`.
+        Mengubah status menjadi `cancelled` dalam transaksi database sekaligus **mengembalikan stok** produk.
+      operationId: cancelBuyerOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Pesanan berhasil dibatalkan dan stok dikembalikan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/orders/{id}/complete:
+    patch:
+      tags: [Buyer Orders]
+      summary: Konfirmasi pesanan selesai oleh Buyer (confirmed → completed)
+      description: Hanya diperbolehkan saat status pesanan adalah `confirmed`.
+      operationId: completeBuyerOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Pesanan berhasil diselesaikan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/seller/orders:
+    get:
+      tags: [Seller Orders]
+      summary: List pesanan masuk ke Seller
+      operationId: listSellerOrders
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderStatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Daftar pesanan masuk seller berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/seller/orders/{id}:
+    get:
+      tags: [Seller Orders]
+      summary: Detail pesanan masuk ke Seller
+      operationId: getSellerOrderById
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Detail pesanan masuk berhasil diambil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/seller/orders/{id}/confirm:
+    patch:
+      tags: [Seller Orders]
+      summary: Konfirmasi pesanan masuk oleh Seller (pending → confirmed)
+      description: Hanya diperbolehkan saat status pesanan masih `pending`.
+      operationId: confirmSellerOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Pesanan berhasil dikonfirmasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/seller/orders/{id}/reject:
+    patch:
+      tags: [Seller Orders]
+      summary: Tolak pesanan masuk oleh Seller (pending → rejected)
+      description: |
+        Hanya diperbolehkan saat status pesanan masih `pending`.
+        Mengubah status menjadi `rejected` dalam transaksi database sekaligus **mengembalikan stok** produk.
+      operationId: rejectSellerOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: Pesanan ditolak dan stok berhasil dikembalikan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/products:
+    get:
+      tags: [Admin]
+      summary: Read semua produk termasuk inactive & suspended (Admin)
+      description: Akses read-only bagi Admin untuk memantau seluruh produk lintas seller.
+      operationId: adminListProducts
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductStatusQuery'
+        - $ref: '#/components/parameters/CategoryQuery'
+        - name: seller_id
+          in: query
+          description: Filter berdasarkan ID seller
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 12
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Seluruh daftar produk berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/products/{id}/status:
+    patch:
+      tags: [Admin]
+      summary: Toggle moderasi produk antara active dan suspended (Admin)
+      description: |
+        Admin mengubah status moderasi produk (`active` ↔ `suspended`).
+        Produk dengan status `suspended` langsung hilang dari katalog publik, tidak bisa di-checkout meski sudah ada di cart buyer, dan tidak bisa diubah statusnya oleh seller.
+      operationId: adminUpdateProductStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUpdateProductStatusRequest'
+      responses:
+        '200':
+          description: Status moderasi produk berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: Read semua akun pengguna (Admin)
+      description: Menampilkan seluruh daftar akun pengguna secara read-only. Field `password_hash` tidak pernah dikembalikan.
+      operationId: adminListUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          description: Filter berdasarkan role pengguna
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Daftar pengguna berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/orders:
+    get:
+      tags: [Admin]
+      summary: Read semua pesanan lintas buyer & seller (Admin)
+      description: Menampilkan seluruh riwayat pesanan di platform secara read-only.
+      operationId: adminListOrders
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderStatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Seluruh daftar pesanan berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT Access Token (berlaku 15 menit) dikirim melalui header `Authorization: Bearer <token>`."
+
+  parameters:
+    ProductIdPath:
+      name: id
+      in: path
+      required: true
+      description: ID produk
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        example: 101
+    CartItemIdPath:
+      name: id
+      in: path
+      required: true
+      description: ID item keranjang
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        example: 15
+    OrderIdPath:
+      name: id
+      in: path
+      required: true
+      description: ID pesanan
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        example: 501
+    SearchQuery:
+      name: search
+      in: query
+      description: Kata kunci pencarian pada `name` atau `description`
+      schema:
+        type: string
+        example: cabai
+    CategoryQuery:
+      name: category
+      in: query
+      description: Filter kategori produk pertanian
+      schema:
+        $ref: '#/components/schemas/ProductCategory'
+    ProductStatusQuery:
+      name: status
+      in: query
+      description: Filter status produk
+      schema:
+        $ref: '#/components/schemas/ProductStatus'
+    OrderStatusQuery:
+      name: status
+      in: query
+      description: Filter status pesanan
+      schema:
+        $ref: '#/components/schemas/OrderStatus'
+    PageQuery:
+      name: page
+      in: query
+      description: Nomor halaman (dimulai dari 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      description: Jumlah item per halaman (default 10, maksimal 50)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+
+  responses:
+    BadRequest:
+      description: Request tidak valid (JSON rusak, parameter tidak valid, atau cart kosong)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Format request tidak valid
+    Unauthorized:
+      description: Token autentikasi hilang, tidak valid, dicabut, atau kedaluwarsa
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Token tidak valid atau telah kedaluwarsa
+    Forbidden:
+      description: Role tidak berhak, bukan pemilik resource, atau produk dikunci (suspended) oleh Admin
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Anda tidak memiliki izin untuk mengakses resource ini
+    NotFound:
+      description: Resource tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Resource tidak ditemukan
+    Conflict:
+      description: Konflik data atau aturan bisnis (email duplikat, stok tidak cukup, produk tidak aktif, atau transisi status order tidak valid)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Stok produk tidak mencukupi
+    UnprocessableEntity:
+      description: Validasi input gagal
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Validasi input gagal
+            errors:
+              price: harga harus lebih besar dari 0
+    InternalServerError:
+      description: Kesalahan internal pada server
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Terjadi kesalahan internal pada server
+
+  schemas:
+    # --- Enums ---
+    UserRole:
+      type: string
+      enum: [buyer, seller, admin]
+      example: buyer
+
+    RegisterRole:
+      type: string
+      enum: [buyer, seller]
+      description: Role yang diperbolehkan saat registrasi mandiri (admin tidak diizinkan)
+      example: buyer
+
+    ProductCategory:
+      type: string
+      enum: [sayur, buah, beras, rempah, palawija, lainnya]
+      example: beras
+
+    ProductUnit:
+      type: string
+      enum: [kg, gram, ikat, karung, ton, pcs]
+      example: kg
+
+    ProductStatus:
+      type: string
+      enum: [active, inactive, suspended]
+      example: active
+
+    OrderStatus:
+      type: string
+      enum: [pending, confirmed, rejected, cancelled, completed]
+      example: pending
+
+    # --- Base & Envelope Schemas ---
+    BaseSuccessResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Berhasil memproses permintaan
+
+    MessageOnlyResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseSuccessResponse'
+
+    ErrorResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Validasi input gagal
+        errors:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+          description: Detail error per field (muncul terutama pada error validasi 422)
+          example:
+            price: harga harus lebih besar dari 0
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total_items, total_pages]
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 10
+        total_items:
+          type: integer
+          format: int64
+          example: 42
+        total_pages:
+          type: integer
+          example: 5
+
+    # --- Health ---
+    HealthStatus:
+      type: object
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          example: ok
+        database:
+          type: string
+          example: connected
+
+    # --- Auth & User ---
+    User:
+      type: object
+      required: [id, name, email, phone, address, role, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 12
+        name:
+          type: string
+          example: Budi Santoso
+        email:
+          type: string
+          format: email
+          example: budi@petani.id
+        phone:
+          type: string
+          example: '081234567890'
+        address:
+          type: string
+          example: Jl. Raya Lembang No. 10, Kabupaten Bandung Barat
+        role:
+          $ref: '#/components/schemas/UserRole'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T08:00:00Z'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T08:00:00Z'
+
+    RegisterRequest:
+      type: object
+      required: [name, email, password, phone, address, role]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Budi Santoso
+        email:
+          type: string
+          format: email
+          example: budi@petani.id
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: rahasia123
+        phone:
+          type: string
+          example: '081234567890'
+        address:
+          type: string
+          example: Jl. Raya Lembang No. 10, Kabupaten Bandung Barat
+        role:
+          $ref: '#/components/schemas/RegisterRole'
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: budi@petani.id
+        password:
+          type: string
+          format: password
+          example: rahasia123
+
+    RefreshTokenRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    LogoutRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    AuthTokenData:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+          description: JWT Access Token berlaku selama 15 menit
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refresh_token:
+          type: string
+          description: Refresh Token berlaku selama 7 hari
+          example: d9f8a7c6b5e4...
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          description: Masa berlaku Access Token dalam detik (15 menit = 900 detik)
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+
+    # --- Product ---
+    Product:
+      type: object
+      required:
+        - id
+        - seller_id
+        - name
+        - description
+        - category
+        - price
+        - stock
+        - unit
+        - location
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 101
+        seller_id:
+          type: integer
+          format: int64
+          example: 12
+        name:
+          type: string
+          example: Beras Pandan Wangi Organik
+        description:
+          type: string
+          example: Beras pulen panen baru langsung dari sawah Cianjur, tanpa pemutih.
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        price:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Harga dalam satuan Rupiah (IDR, bilangan bulat)
+          example: 16500
+        stock:
+          type: integer
+          minimum: 0
+          example: 120
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        location:
+          type: string
+          example: Cianjur, Jawa Barat
+        image_path:
+          type: string
+          nullable: true
+          description: Path publik gambar produk (disajikan melalui `GET /uploads/{filename}`)
+          example: /uploads/550e8400-e29b-41d4-a716-446655440000.jpg
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T09:15:00Z'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T09:15:00Z'
+
+    CreateProductRequest:
+      type: object
+      required: [name, description, category, price, stock, unit, location]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Beras Pandan Wangi Organik
+        description:
+          type: string
+          example: Beras pulen panen baru langsung dari sawah Cianjur, tanpa pemutih.
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        price:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Harga dalam satuan IDR (> 0)
+          example: 16500
+        stock:
+          type: integer
+          minimum: 0
+          example: 120
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        location:
+          type: string
+          example: Cianjur, Jawa Barat
+
+    UpdateProductRequest:
+      type: object
+      required: [name, description, category, price, stock, unit, location]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Beras Pandan Wangi Organik Super
+        description:
+          type: string
+          example: Beras pulen panen terbaru langsung dari petani Cianjur.
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        price:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 17000
+        stock:
+          type: integer
+          minimum: 0
+          example: 100
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        location:
+          type: string
+          example: Cianjur, Jawa Barat
+
+    SellerUpdateProductStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [active, inactive]
+          description: Seller hanya boleh mengubah status antara `active` dan `inactive`
+          example: inactive
+
+    AdminUpdateProductStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [active, suspended]
+          description: Admin hanya boleh mengubah status moderasi antara `active` dan `suspended`
+          example: suspended
+
+    # --- Cart ---
+    CartItem:
+      type: object
+      required: [id, buyer_id, product_id, quantity, subtotal, product, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 15
+        buyer_id:
+          type: integer
+          format: int64
+          example: 25
+        product_id:
+          type: integer
+          format: int64
+          example: 101
+        quantity:
+          type: integer
+          minimum: 1
+          example: 5
+        subtotal:
+          type: integer
+          format: int64
+          description: Estimasi subtotal dalam IDR (`product.price * quantity`)
+          example: 82500
+        product:
+          $ref: '#/components/schemas/Product'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T10:00:00Z'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T10:00:00Z'
+
+    CartSellerGroup:
+      type: object
+      required: [seller_id, seller_name, subtotal, items]
+      properties:
+        seller_id:
+          type: integer
+          format: int64
+          example: 12
+        seller_name:
+          type: string
+          example: Budi Santoso
+        subtotal:
+          type: integer
+          format: int64
+          example: 82500
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+
+    Cart:
+      type: object
+      required: [groups, total_items, total_price]
+      properties:
+        groups:
+          type: array
+          description: Item keranjang yang dikelompokkan berdasarkan petani (`seller`)
+          items:
+            $ref: '#/components/schemas/CartSellerGroup'
+        total_items:
+          type: integer
+          example: 2
+        total_price:
+          type: integer
+          format: int64
+          description: Total harga seluruh keranjang dalam IDR
+          example: 132500
+
+    AddCartItemRequest:
+      type: object
+      required: [product_id, quantity]
+      properties:
+        product_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        quantity:
+          type: integer
+          minimum: 1
+          example: 5
+
+    UpdateCartItemRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          example: 3
+
+    # --- Checkout & Orders ---
+    CheckoutRequest:
+      type: object
+      required: [shipping_address]
+      properties:
+        shipping_address:
+          type: string
+          minLength: 5
+          example: Jl. Dago Atas No. 88, Kota Bandung, Jawa Barat
+        notes:
+          type: string
+          nullable: true
+          example: Tolong dikemas rapi dengan karung dobel.
+        cart_item_ids:
+          type: array
+          description: Opsional. Daftar ID item cart yang ingin di-checkout. Jika dikosongkan, seluruh item di cart diproses.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          example: [15, 16]
+
+    OrderItem:
+      type: object
+      required: [id, order_id, product_id, product_name, unit, unit_price, quantity, subtotal]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 901
+        order_id:
+          type: integer
+          format: int64
+          example: 501
+        product_id:
+          type: integer
+          format: int64
+          example: 101
+        product_name:
+          type: string
+          description: Snapshot nama produk saat checkout
+          example: Beras Pandan Wangi Organik
+        unit:
+          type: string
+          description: Snapshot satuan produk saat checkout
+          example: kg
+        unit_price:
+          type: integer
+          format: int64
+          description: Snapshot harga satuan saat checkout (IDR)
+          example: 16500
+        quantity:
+          type: integer
+          minimum: 1
+          example: 5
+        subtotal:
+          type: integer
+          format: int64
+          description: Subtotal item (`unit_price * quantity`) dalam IDR
+          example: 82500
+
+    Order:
+      type: object
+      required:
+        - id
+        - order_code
+        - buyer_id
+        - seller_id
+        - total_price
+        - shipping_address
+        - status
+        - items
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 501
+        order_code:
+          type: string
+          description: Kode pesanan unik dengan format `PN-YYYYMMDD-XXXXXX`
+          example: PN-20261211-A1B2C3
+        buyer_id:
+          type: integer
+          format: int64
+          example: 25
+        seller_id:
+          type: integer
+          format: int64
+          example: 12
+        total_price:
+          type: integer
+          format: int64
+          description: Total harga pesanan dalam IDR
+          example: 82500
+        shipping_address:
+          type: string
+          example: Jl. Dago Atas No. 88, Kota Bandung, Jawa Barat
+        notes:
+          type: string
+          nullable: true
+          example: Tolong dikemas rapi dengan karung dobel.
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T10:30:00Z'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-11T10:30:00Z'
+
+    # --- Paginated Envelopes ---
+    PaginatedProductResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseSuccessResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Product'
+            meta:
+              $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedUserResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseSuccessResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/User'
+            meta:
+              $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedOrderResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseSuccessResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Order'
+            meta:
+              $ref: '#/components/schemas/PaginationMeta'
