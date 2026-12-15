@@ -13,11 +13,13 @@ import (
 )
 
 type Dependencies struct {
-	JWTManager     *jwt.Manager
-	HealthHandler  *handler.HealthHandler
-	AuthHandler    *handler.AuthHandler
-	ProductHandler *handler.ProductHandler
-	MediaHandler   *handler.MediaHandler
+	JWTManager      *jwt.Manager
+	HealthHandler   *handler.HealthHandler
+	AuthHandler     *handler.AuthHandler
+	ProductHandler  *handler.ProductHandler
+	MediaHandler    *handler.MediaHandler
+	CartHandler     *handler.CartHandler
+	CheckoutHandler *handler.CheckoutHandler
 }
 
 // New builds the Chi router with global middleware, JSON error handlers, and API routes.
@@ -76,6 +78,27 @@ func New(deps Dependencies) http.Handler {
 				seller.Use(middleware.RequireRoles(model.RoleSeller))
 
 				seller.Get("/products", deps.ProductHandler.ListSeller)
+			})
+		}
+
+		if deps.CartHandler != nil {
+			v1.Route("/cart", func(cart chi.Router) {
+				cart.Use(middleware.Authenticate(deps.JWTManager))
+				cart.Use(middleware.RequireRoles(model.RoleBuyer))
+
+				cart.Get("/", deps.CartHandler.GetCart)
+				cart.Post("/items", deps.CartHandler.AddItem)
+				cart.Patch("/items/{id}", deps.CartHandler.UpdateItem)
+				cart.Delete("/items/{id}", deps.CartHandler.DeleteItem)
+			})
+		}
+
+		if deps.CheckoutHandler != nil {
+			v1.Group(func(buyer chi.Router) {
+				buyer.Use(middleware.Authenticate(deps.JWTManager))
+				buyer.Use(middleware.RequireRoles(model.RoleBuyer))
+
+				buyer.Post("/checkout", deps.CheckoutHandler.Checkout)
 			})
 		}
 	})

@@ -97,6 +97,7 @@ type Product struct {
 	Location    string          `gorm:"size:255;not null" json:"location"`
 	ImagePath   *string         `gorm:"size:255" json:"image_path"`
 	Status      ProductStatus   `gorm:"type:enum('active','inactive','suspended');not null;default:'active'" json:"status"`
+	Seller      *User           `gorm:"foreignKey:SellerID" json:"-"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt  `gorm:"index:idx_products_deleted_at" json:"-"`
