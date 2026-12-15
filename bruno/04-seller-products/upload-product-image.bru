@@ -1,0 +1,33 @@
+meta {
+  name: Upload Product Image
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/products/{{productId}}/image
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+body:multipart-form {
+  image: @file()
+}
+
+script:post-response {
+  const imagePath = res.getBody()?.data?.image_path;
+  if (res.getStatus() === 200 && typeof imagePath === "string") {
+    const filename = imagePath.split("/").pop();
+    if (filename) {
+      bru.setEnvVar("uploadedFilename", filename);
+    }
+  }
+}
+
+docs {
+  Pilih file gambar `.jpg`, `.png`, atau `.webp` (maksimal 2 MB) pada field `image` di tab **Body -> Multipart Form** sebelum menjalankan request ini.
+}

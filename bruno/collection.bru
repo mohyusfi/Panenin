@@ -1,0 +1,16 @@
+headers {
+  Accept: application/json
+}
+
+docs {
+  # Panenin API — Koleksi Bruno
+
+  Koleksi request untuk menguji seluruh endpoint **Panenin API** (Health, Auth, Catalog, Seller Products, Buyer Cart, Buyer Orders, Seller Orders, dan Admin).
+
+  ## Cara Pakai Cepat
+  1. Buka folder `bruno/` ini di aplikasi **Bruno** dan pilih environment **Local**.
+  2. Jalankan `01 Health / Health Check` untuk memastikan server dan MySQL aktif.
+  3. Jalankan `02 Auth / Register Seller`, `Register Buyer`, lalu `Login Seller`, `Login Buyer`, dan `Login Admin`.
+     - Token (`buyerAccessToken`, `sellerAccessToken`, `adminAccessToken`, dan refresh token masing-masing) otomatis tersimpan ke environment.
+  4. Buat produk di `04 Seller Products / Create Product` (`productId` otomatis tersimpan), tambahkan ke keranjang di `05 Buyer Cart / Add Cart Item` (`cartItemId` otomatis tersimpan), lalu checkout di `06 Buyer Orders / Checkout` (`orderId` otomatis tersimpan).
+}

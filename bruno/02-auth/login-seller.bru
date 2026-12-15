@@ -1,0 +1,34 @@
+meta {
+  name: Login Seller
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "{{sellerEmail}}",
+    "password": "{{sellerPassword}}"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200 && res.getBody()?.data) {
+    bru.setEnvVar("sellerAccessToken", res.getBody().data.access_token);
+    bru.setEnvVar("sellerRefreshToken", res.getBody().data.refresh_token);
+  }
+}
+
+tests {
+  test("status 200 OK dan token seller tersimpan", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data.user.role).to.equal("seller");
+  });
+}

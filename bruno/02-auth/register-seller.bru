@@ -1,0 +1,34 @@
+meta {
+  name: Register Seller
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/register
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "name": "Budi Santoso",
+    "email": "{{sellerEmail}}",
+    "password": "{{sellerPassword}}",
+    "phone": "081234567890",
+    "address": "Jl. Raya Lembang No. 10, Kabupaten Bandung Barat",
+    "role": "seller"
+  }
+}
+
+tests {
+  test("status 201 Created", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("role seller terdaftar", function() {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.role).to.equal("seller");
+  });
+}

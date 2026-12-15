@@ -1,0 +1,24 @@
+meta {
+  name: Confirm Seller Order
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/seller/orders/{{orderId}}/confirm
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+tests {
+  test("pesanan berhasil dikonfirmasi seller", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data.status).to.equal("confirmed");
+  });
+}

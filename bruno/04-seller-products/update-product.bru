@@ -1,0 +1,36 @@
+meta {
+  name: Update Product
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/api/v1/products/{{productId}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+body:json {
+  {
+    "name": "Beras Pandan Wangi Organik Super",
+    "description": "Beras pulen panen terbaru langsung dari petani Cianjur.",
+    "category": "beras",
+    "price": 17000,
+    "stock": 100,
+    "unit": "kg",
+    "location": "Cianjur, Jawa Barat"
+  }
+}
+
+tests {
+  test("produk berhasil diperbarui", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data.price).to.equal(17000);
+  });
+}

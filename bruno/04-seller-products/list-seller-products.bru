@@ -1,0 +1,32 @@
+meta {
+  name: List Seller Products
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/seller/products?page=1&limit=10
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 1
+  limit: 10
+  ~status: active
+  ~category: beras
+  ~search: pandan
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+tests {
+  test("status 200 OK", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data).to.be.an("array");
+  });
+}

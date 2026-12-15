@@ -62,6 +62,7 @@ func main() {
 	cartService := service.NewCartService(cartRepo)
 	checkoutService := service.NewCheckoutService(checkoutStore)
 	orderService := service.NewOrderService(orderRepo)
+	adminService := service.NewAdminService(productRepo, userRepo, orderRepo)
 
 	healthHandler := handler.NewHealthHandler(func(ctx context.Context) error {
 		return database.Ping(ctx, db)
@@ -72,6 +73,7 @@ func main() {
 	cartHandler := handler.NewCartHandler(cartService, val)
 	checkoutHandler := handler.NewCheckoutHandler(checkoutService, val)
 	orderHandler := handler.NewOrderHandler(orderService)
+	adminHandler := handler.NewAdminHandler(adminService, val)
 
 	appRouter := router.New(router.Dependencies{
 		JWTManager:      jwtManager,
@@ -82,6 +84,7 @@ func main() {
 		CartHandler:     cartHandler,
 		CheckoutHandler: checkoutHandler,
 		OrderHandler:    orderHandler,
+		AdminHandler:    adminHandler,
 	})
 
 	srv := &http.Server{

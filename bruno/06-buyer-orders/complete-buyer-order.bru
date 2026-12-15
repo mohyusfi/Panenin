@@ -1,0 +1,24 @@
+meta {
+  name: Complete Buyer Order
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/orders/{{orderId}}/complete
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{buyerAccessToken}}
+}
+
+tests {
+  test("pesanan confirmed berhasil diselesaikan", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data.status).to.equal("completed");
+  });
+}

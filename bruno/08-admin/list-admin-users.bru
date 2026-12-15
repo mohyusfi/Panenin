@@ -1,0 +1,33 @@
+meta {
+  name: Admin List Users
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/admin/users?page=1&limit=10
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 1
+  limit: 10
+  ~role: seller
+}
+
+auth:bearer {
+  token: {{adminAccessToken}}
+}
+
+tests {
+  test("admin berhasil membaca seluruh user tanpa password_hash", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(body.data).to.be.an("array");
+    if (body.data.length > 0) {
+      expect(body.data[0].password_hash).to.be.undefined;
+    }
+  });
+}

@@ -17,6 +17,7 @@ type ProductRepository interface {
 	FindPublicByID(ctx context.Context, id uint64) (*model.Product, error)
 	ListPublic(ctx context.Context, filter model.PublicProductFilter) ([]model.Product, int64, error)
 	ListBySeller(ctx context.Context, filter model.SellerProductFilter) ([]model.Product, int64, error)
+	ListAdmin(ctx context.Context, filter model.AdminProductFilter) ([]model.Product, int64, error)
 	Update(ctx context.Context, product *model.Product) error
 	SoftDelete(ctx context.Context, id uint64) error
 	UpdateStatus(ctx context.Context, id uint64, status model.ProductStatus) error
@@ -126,6 +127,37 @@ func (r *productRepository) ListBySeller(ctx context.Context, filter model.Selle
 	offset := (filter.Page - 1) * filter.Limit
 	if err := q.Order("created_at DESC, id DESC").Limit(filter.Limit).Offset(offset).Find(&items).Error; err != nil {
 		return nil, 0, apperror.Internal("Gagal mengambil daftar produk seller", err)
+	}
+
+	return items, total, nil
+}
+
+func (r *productRepository) ListAdmin(ctx context.Context, filter model.AdminProductFilter) ([]model.Product, int64, error) {
+	q := r.db.WithContext(ctx).Model(&model.Product{})
+
+	if filter.Status != "" {
+		q = q.Where("status = ?", filter.Status)
+	}
+	if filter.Category != "" {
+		q = q.Where("category = ?", filter.Category)
+	}
+	if filter.SellerID > 0 {
+		q = q.Where("seller_id = ?", filter.SellerID)
+	}
+	if filter.Search != "" {
+		pattern := "%" + escapeLike(filter.Search) + "%"
+		q = q.Where("(name LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\')", pattern, pattern)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, apperror.Internal("Gagal menghitung daftar produk", err)
+	}
+
+	items := make([]model.Product, 0)
+	offset := (filter.Page - 1) * filter.Limit
+	if err := q.Order("created_at DESC, id DESC").Limit(filter.Limit).Offset(offset).Find(&items).Error; err != nil {
+		return nil, 0, apperror.Internal("Gagal mengambil daftar produk", err)
 	}
 
 	return items, total, nil

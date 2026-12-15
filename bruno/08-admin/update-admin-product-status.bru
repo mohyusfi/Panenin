@@ -1,0 +1,34 @@
+meta {
+  name: Admin Moderate Product Status
+  type: http
+  seq: 2
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/admin/products/{{productId}}/status
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminAccessToken}}
+}
+
+body:json {
+  {
+    "status": "suspended"
+  }
+}
+
+tests {
+  test("status moderasi produk berhasil diperbarui", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(200);
+    expect(body.success).to.equal(true);
+    expect(["active", "suspended"]).to.include(body.data.status);
+  });
+}
+
+docs {
+  Ganti `"status"` antara `"suspended"` dan `"active"`. Saat `"suspended"`, produk hilang dari katalog publik, gagal di-checkout, dan tidak dapat diubah statusnya oleh seller (`403 Forbidden`).
+}

@@ -64,6 +64,19 @@ func (m *mockUserRepo) FindByID(_ context.Context, id uint64) (*model.User, erro
 	return &copyUser, nil
 }
 
+func (m *mockUserRepo) List(_ context.Context, filter model.AdminUserFilter) ([]model.User, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]model.User, 0, len(m.users))
+	for _, u := range m.users {
+		if filter.Role != "" && u.Role != filter.Role {
+			continue
+		}
+		out = append(out, *u)
+	}
+	return out, int64(len(out)), nil
+}
+
 type mockRefreshTokenRepo struct {
 	mu     sync.Mutex
 	nextID uint64

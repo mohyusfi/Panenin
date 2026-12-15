@@ -21,6 +21,7 @@ type Dependencies struct {
 	CartHandler     *handler.CartHandler
 	CheckoutHandler *handler.CheckoutHandler
 	OrderHandler    *handler.OrderHandler
+	AdminHandler    *handler.AdminHandler
 }
 
 // New builds the Chi router with global middleware, JSON error handlers, and API routes.
@@ -124,6 +125,18 @@ func New(deps Dependencies) http.Handler {
 				orders.Get("/{id}", deps.OrderHandler.GetBuyerByID)
 				orders.Patch("/{id}/cancel", deps.OrderHandler.CancelBuyerOrder)
 				orders.Patch("/{id}/complete", deps.OrderHandler.CompleteBuyerOrder)
+			})
+		}
+
+		if deps.AdminHandler != nil {
+			v1.Route("/admin", func(admin chi.Router) {
+				admin.Use(middleware.Authenticate(deps.JWTManager))
+				admin.Use(middleware.RequireRoles(model.RoleAdmin))
+
+				admin.Get("/products", deps.AdminHandler.ListProducts)
+				admin.Patch("/products/{id}/status", deps.AdminHandler.UpdateProductStatus)
+				admin.Get("/users", deps.AdminHandler.ListUsers)
+				admin.Get("/orders", deps.AdminHandler.ListOrders)
 			})
 		}
 	})

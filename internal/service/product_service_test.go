@@ -72,6 +72,28 @@ func (r *fakeProductRepo) ListBySeller(_ context.Context, filter model.SellerPro
 	return out, int64(len(out)), nil
 }
 
+func (r *fakeProductRepo) ListAdmin(_ context.Context, filter model.AdminProductFilter) ([]model.Product, int64, error) {
+	var out []model.Product
+	for _, p := range r.products {
+		if filter.Status != "" && p.Status != filter.Status {
+			continue
+		}
+		if filter.Category != "" && p.Category != filter.Category {
+			continue
+		}
+		if filter.SellerID > 0 && p.SellerID != filter.SellerID {
+			continue
+		}
+		if filter.Search != "" &&
+			!strings.Contains(strings.ToLower(p.Name), strings.ToLower(filter.Search)) &&
+			!strings.Contains(strings.ToLower(p.Description), strings.ToLower(filter.Search)) {
+			continue
+		}
+		out = append(out, *p)
+	}
+	return out, int64(len(out)), nil
+}
+
 func (r *fakeProductRepo) Update(_ context.Context, product *model.Product) error {
 	existing, ok := r.products[product.ID]
 	if !ok {

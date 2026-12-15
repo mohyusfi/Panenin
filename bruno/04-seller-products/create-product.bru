@@ -1,0 +1,42 @@
+meta {
+  name: Create Product
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/products
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{sellerAccessToken}}
+}
+
+body:json {
+  {
+    "name": "Beras Pandan Wangi Organik",
+    "description": "Beras pulen panen baru langsung dari sawah Cianjur, tanpa pemutih.",
+    "category": "beras",
+    "price": 16500,
+    "stock": 120,
+    "unit": "kg",
+    "location": "Cianjur, Jawa Barat"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 && res.getBody()?.data?.id) {
+    bru.setEnvVar("productId", String(res.getBody().data.id));
+  }
+}
+
+tests {
+  test("produk baru berhasil dibuat dengan status active", function() {
+    const body = res.getBody();
+    expect(res.getStatus()).to.equal(201);
+    expect(body.success).to.equal(true);
+    expect(body.data.status).to.equal("active");
+  });
+}

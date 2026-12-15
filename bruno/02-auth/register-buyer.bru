@@ -1,0 +1,35 @@
+meta {
+  name: Register Buyer
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/register
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "name": "Siti Aminah",
+    "email": "{{buyerEmail}}",
+    "password": "{{buyerPassword}}",
+    "phone": "081298765432",
+    "address": "Jl. Dago Atas No. 88, Kota Bandung",
+    "role": "buyer"
+  }
+}
+
+tests {
+  test("status 201 Created", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("role buyer terdaftar tanpa password_hash", function() {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.role).to.equal("buyer");
+    expect(body.data.password_hash).to.be.undefined;
+  });
+}
