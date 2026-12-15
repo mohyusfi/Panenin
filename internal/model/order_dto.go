@@ -1,6 +1,10 @@
 package model
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/mohyusfi/Panenin/internal/pkg/response"
+)
 
 // CheckoutRequest represents POST /api/v1/checkout.
 type CheckoutRequest struct {
@@ -19,4 +23,19 @@ func (r *CheckoutRequest) Normalize() {
 			r.Notes = &trimmed
 		}
 	}
+}
+
+// OrderFilter defines query parameters for listing orders.
+type OrderFilter struct {
+	BuyerID  uint64
+	SellerID uint64
+	Status   OrderStatus
+	Page     int
+	Limit    int
+}
+
+// OrderListResult wraps paginated orders and pagination metadata.
+type OrderListResult struct {
+	Items []Order
+	Meta  response.PaginationMeta
 }

@@ -20,6 +20,7 @@ type Dependencies struct {
 	MediaHandler    *handler.MediaHandler
 	CartHandler     *handler.CartHandler
 	CheckoutHandler *handler.CheckoutHandler
+	OrderHandler    *handler.OrderHandler
 }
 
 // New builds the Chi router with global middleware, JSON error handlers, and API routes.
@@ -72,12 +73,24 @@ func New(deps Dependencies) http.Handler {
 					seller.Post("/{id}/image", deps.ProductHandler.UploadImage)
 				})
 			})
+		}
 
+		if deps.ProductHandler != nil || deps.OrderHandler != nil {
 			v1.Route("/seller", func(seller chi.Router) {
 				seller.Use(middleware.Authenticate(deps.JWTManager))
 				seller.Use(middleware.RequireRoles(model.RoleSeller))
 
-				seller.Get("/products", deps.ProductHandler.ListSeller)
+				if deps.ProductHandler != nil {
+					seller.Get("/products", deps.ProductHandler.ListSeller)
+				}
+				if deps.OrderHandler != nil {
+					seller.Route("/orders", func(orders chi.Router) {
+						orders.Get("/", deps.OrderHandler.ListSeller)
+						orders.Get("/{id}", deps.OrderHandler.GetSellerByID)
+						orders.Patch("/{id}/confirm", deps.OrderHandler.ConfirmSellerOrder)
+						orders.Patch("/{id}/reject", deps.OrderHandler.RejectSellerOrder)
+					})
+				}
 			})
 		}
 
@@ -99,6 +112,18 @@ func New(deps Dependencies) http.Handler {
 				buyer.Use(middleware.RequireRoles(model.RoleBuyer))
 
 				buyer.Post("/checkout", deps.CheckoutHandler.Checkout)
+			})
+		}
+
+		if deps.OrderHandler != nil {
+			v1.Route("/orders", func(orders chi.Router) {
+				orders.Use(middleware.Authenticate(deps.JWTManager))
+				orders.Use(middleware.RequireRoles(model.RoleBuyer))
+
+				orders.Get("/", deps.OrderHandler.ListBuyer)
+				orders.Get("/{id}", deps.OrderHandler.GetBuyerByID)
+				orders.Patch("/{id}/cancel", deps.OrderHandler.CancelBuyerOrder)
+				orders.Patch("/{id}/complete", deps.OrderHandler.CompleteBuyerOrder)
 			})
 		}
 	})
