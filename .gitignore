@@ -1,0 +1,18 @@
+# Binaries & build artifacts
+bin/
+panenin
+*.exe
+*.out
+coverage.out
+
+# Environment secrets
+.env
+
+# Local uploaded images (keep directory tracked)
+uploads/*
+!uploads/.gitkeep
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
