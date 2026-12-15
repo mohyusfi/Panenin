@@ -7,14 +7,17 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/mohyusfi/Panenin/internal/handler"
 	"github.com/mohyusfi/Panenin/internal/middleware"
+	"github.com/mohyusfi/Panenin/internal/model"
 	"github.com/mohyusfi/Panenin/internal/pkg/jwt"
 	"github.com/mohyusfi/Panenin/internal/pkg/response"
 )
 
 type Dependencies struct {
-	JWTManager    *jwt.Manager
-	HealthHandler *handler.HealthHandler
-	AuthHandler   *handler.AuthHandler
+	JWTManager     *jwt.Manager
+	HealthHandler  *handler.HealthHandler
+	AuthHandler    *handler.AuthHandler
+	ProductHandler *handler.ProductHandler
+	MediaHandler   *handler.MediaHandler
 }
 
 // New builds the Chi router with global middleware, JSON error handlers, and API routes.
@@ -35,6 +38,10 @@ func New(deps Dependencies) http.Handler {
 
 	r.Get("/health", deps.HealthHandler.Check)
 
+	if deps.MediaHandler != nil {
+		r.Get("/uploads/{filename}", deps.MediaHandler.ServeUpload)
+	}
+
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Route("/auth", func(auth chi.Router) {
 			auth.Post("/register", deps.AuthHandler.Register)
@@ -46,6 +53,31 @@ func New(deps Dependencies) http.Handler {
 				protected.Post("/logout", deps.AuthHandler.Logout)
 			})
 		})
+
+		if deps.ProductHandler != nil {
+			v1.Route("/products", func(products chi.Router) {
+				products.Get("/", deps.ProductHandler.ListPublic)
+				products.Get("/{id}", deps.ProductHandler.GetPublicByID)
+
+				products.Group(func(seller chi.Router) {
+					seller.Use(middleware.Authenticate(deps.JWTManager))
+					seller.Use(middleware.RequireRoles(model.RoleSeller))
+
+					seller.Post("/", deps.ProductHandler.Create)
+					seller.Put("/{id}", deps.ProductHandler.Update)
+					seller.Delete("/{id}", deps.ProductHandler.Delete)
+					seller.Patch("/{id}/status", deps.ProductHandler.UpdateStatus)
+					seller.Post("/{id}/image", deps.ProductHandler.UploadImage)
+				})
+			})
+
+			v1.Route("/seller", func(seller chi.Router) {
+				seller.Use(middleware.Authenticate(deps.JWTManager))
+				seller.Use(middleware.RequireRoles(model.RoleSeller))
+
+				seller.Get("/products", deps.ProductHandler.ListSeller)
+			})
+		}
 	})
 
 	return r

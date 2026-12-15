@@ -7,9 +7,10 @@ import (
 
 // AppError represents a domain/application error mapped to an HTTP status code.
 type AppError struct {
-	Status  int
-	Message string
-	Err     error
+	Status      int
+	Message     string
+	FieldErrors map[string]string
+	Err         error
 }
 
 func (e *AppError) Error() string {
@@ -41,6 +42,14 @@ func NotFound(message string) *AppError {
 
 func Conflict(message string) *AppError {
 	return &AppError{Status: http.StatusConflict, Message: message}
+}
+
+func Unprocessable(message string, fieldErrors map[string]string) *AppError {
+	return &AppError{
+		Status:      http.StatusUnprocessableEntity,
+		Message:     message,
+		FieldErrors: fieldErrors,
+	}
 }
 
 func Internal(message string, err error) *AppError {
